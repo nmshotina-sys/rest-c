@@ -61,6 +61,10 @@ namespace Auth {
         return r == "admin" || r == "owner";
     }
 
+    inline bool can_manage_account(const string& role, bool own_account, const string& target_role) {
+        return role == "owner" || own_account || (role == "admin" && target_role == "user");
+    }
+
     inline void init_routes(Server& svr) {
 
         // ─── 1. Регистрация ─────────────────────────────────────────────────
@@ -153,7 +157,8 @@ namespace Auth {
         // ─── 5. Список пользователей (admin/owner) ──────────────────────────
         svr.Get("/api/v1.1/auth/users", [](const Request& req, Response& res) {
             string role, name;
-            if (!auth(req, role, name) || !admin(role)) { res.status = 403; return; }
+            if (!auth(req, role, name)) { res.status = 401; return; }
+            if (!admin(role)) { res.status = 403; return; }
 
             JArr arr;
             for (auto& r : db_all("SELECT id,username,role FROM users;")) {
@@ -175,13 +180,23 @@ namespace Auth {
             if (target.empty()) target = name;
             string np = jget(req.body, "new_password");
 
+            const bool own_account = target == name;
             JObj o;
-            if (target != name && !admin(role)) {
+            if (!own_account && !admin(role)) {
+                res.status = 403; o.str("error", "Forbidden");
+                res.set_content(o.str(), "application/json");
+                return;
+            }
+
+            const auto account = db_row("SELECT id,role FROM users WHERE username=?;", {target});
+            if (account.empty()) {
+                res.status = 404; o.str("error", "User not found");
+            } else if (!can_manage_account(role, own_account, account[1])) {
                 res.status = 403; o.str("error", "Forbidden");
             } else if (np.size() < 4) {
                 res.status = 400; o.str("error", "Password too short");
-            } else if (db_run("UPDATE users SET password=? WHERE username=?;",
-                              {hash_password(np), target})) {
+            } else if (db_run("UPDATE users SET password=? WHERE id=?;",
+                              {hash_password(np), account[0]})) {
                 write_log("SUCCESS", "Password changed: " + target);
                 o.str("status", "Password updated");
             } else {
@@ -191,10 +206,10 @@ namespace Auth {
         });
 
         // ─── 7. Удаление пользователя (admin/owner) ─────────────────────────
-                // ─── 7. Удаление пользователя (admin/owner) ─────────────────────────
         svr.Delete("/api/v1.1/auth/users", [](const Request& req, Response& res) {
             string role, name;
-            if (!auth(req, role, name) || !admin(role)) { res.status = 403; return; }
+            if (!auth(req, role, name)) { res.status = 401; return; }
+            if (!admin(role)) { res.status = 403; return; }
 
             string target = jget(req.body, "username");
 
@@ -203,17 +218,21 @@ namespace Auth {
             if (target.empty() || target == "owner1") {
                 res.status = 400;
                 o.str("error", "Invalid target");
+                res.set_content(o.str(), "application/json");
+                return;
             }
-            // Проверяем, что пользователь существует, ДО удаления.
-            else if (db_row("SELECT id FROM users WHERE username=?;", {target}).empty()) {
+
+            const auto account = db_row("SELECT id,role FROM users WHERE username=?;", {target});
+            if (account.empty()) {
                 res.status = 404;
                 o.str("error", "User not found");
-            }
-            else if (db_run("DELETE FROM users WHERE username=?;", {target})) {
+            } else if (!can_manage_account(role, target == name, account[1])) {
+                res.status = 403;
+                o.str("error", "Forbidden");
+            } else if (db_run("DELETE FROM users WHERE id=?;", {account[0]})) {
                 write_log("SUCCESS", "User deleted: " + target);
                 o.str("status", "User deleted");
-            }
-            else {
+            } else {
                 res.status = 500;
                 o.str("error", "DB error");
             }
