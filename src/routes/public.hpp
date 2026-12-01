@@ -52,7 +52,11 @@ namespace Public {
 
             JArr arr;
             for (auto& r : db_all(
-                "SELECT w.id,u.username,w.datetime,w.input_json,w.result_json "
+                "SELECT w.id,u.username,w.datetime,"
+                "CASE WHEN typeof(w.input_json)='text' AND instr(w.input_json,char(0))=0 "
+                "AND json_valid(w.input_json) THEN w.input_json ELSE json_quote(CAST(w.input_json AS TEXT)) END,"
+                "CASE WHEN typeof(w.result_json)='text' AND instr(w.result_json,char(0))=0 "
+                "AND json_valid(w.result_json) THEN w.result_json ELSE json_quote(CAST(w.result_json AS TEXT)) END "
                 "FROM works w JOIN users u ON w.user_id=u.id "
                 "ORDER BY w.id DESC LIMIT " + to_string(limit) + ";")) {
                 JObj o;

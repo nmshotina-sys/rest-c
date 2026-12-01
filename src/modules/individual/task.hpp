@@ -40,9 +40,12 @@ namespace Individual {
             auto out = TaskVariant::calculate(in);
             string result = TaskVariant::to_json(out);
 
-            db_run("INSERT INTO works (user_id,datetime,input_json,result_json) "
-                   "VALUES (?,?,?,?);",
-                   {to_string(uid), now_iso(), req.body, result});
+            if (!db_run("INSERT INTO works (user_id,datetime,input_json,result_json,calculation_type) "
+                        "VALUES (?,?,?,?,?);",
+                        {to_string(uid), now_iso(), req.body, result, "transport_39"})) {
+                res.status = 500;
+                return;
+            }
             res.set_content(result, "application/json");
         });
 
@@ -54,15 +57,15 @@ namespace Individual {
 
             int limit = MAX_HISTORY_LIMIT;
             if (req.has_param("limit")) {
-                try { limit = min(stoi(req.get_param_value("limit")), limit); }
+                try { limit = max(0, min(stoi(req.get_param_value("limit")), limit)); }
                 catch (...) {}
             }
 
             JArr arr;
             for (auto& r : db_all(
                 "SELECT id,datetime,input_json,result_json FROM works "
-                "WHERE user_id=" + to_string(uid) +
-                " ORDER BY id DESC LIMIT " + to_string(limit) + ";")) {
+                "WHERE user_id=? AND calculation_type=? ORDER BY id DESC LIMIT ?;",
+                {to_string(uid), "transport_39", to_string(limit)})) {
                 JObj o;
                 o.int_("id", stoll(r[0]));
                 o.str("datetime", r[1]);

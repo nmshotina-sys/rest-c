@@ -18,6 +18,7 @@
 #include <ctime>
 #include "lib/sqlite_loader.hpp"
 #include "crypto.hpp"
+#include "works_migration.hpp"
 
 // ---------------------------------------------------------------------------
 // Глобальные ресурсы.
@@ -142,9 +143,7 @@ inline bool init_database() {
         return false;
     }
 
-    sqlite3_exec(db, "PRAGMA busy_timeout=3000;", nullptr, nullptr, nullptr);
-
-    sqlite3_exec(db,
+    const char* schema =
         "CREATE TABLE IF NOT EXISTS users ("
         "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
         "  username TEXT UNIQUE,"
@@ -159,13 +158,20 @@ inline bool init_database() {
         "  user_id INTEGER,"
         "  datetime TEXT,"
         "  input_json TEXT,"
-        "  result_json TEXT);"
+        "  result_json TEXT,"
+        "  calculation_type TEXT NOT NULL DEFAULT 'unknown' "
+        "    CHECK(calculation_type IN ('unknown','statistics','transport_39')));"
         "CREATE TABLE IF NOT EXISTS logs ("
         "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
         "  datetime TEXT,"
         "  status TEXT,"
-        "  message TEXT);",
-        nullptr, nullptr, nullptr);
+        "  message TEXT);";
+
+    if (!WorksMigration::initialize(db, "data/rest.db", schema)) {
+        sqlite3_close(db);
+        db = nullptr;
+        return false;
+    }
 
     const char* seeds[][3] = {
         {"owner1", "owner1", "owner"},
