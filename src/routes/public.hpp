@@ -18,6 +18,7 @@
 #include "../database.hpp"
 #include "../json.hpp"
 #include "../crypto.hpp"
+#include "../modules/individual/variant_tests.hpp"
 #include "auth.hpp"
 
 namespace Public {
@@ -125,23 +126,51 @@ namespace Public {
                 {"Config: MAX_HISTORY > 0",      MAX_HISTORY_LIMIT > 0},
             };
 
-            int passed = 0;
+            const auto variant_tests = Variant39Tests::run();
+            long long total = 0;
+            long long passed = 0;
             JArr cases;
-            for (size_t i = 0; i < tests.size(); ++i) {
-                if (tests[i].second) passed++;
+            const auto add_case = [&](const string& case_name, bool ok, const char* group,
+                                      const string& expected, const string& actual) {
+                if (ok) ++passed;
                 JObj o;
-                o.int_("tc_id", (long long)(i + 1));
-                o.str("name", tests[i].first);
-                o.str("status", tests[i].second ? "PASSED" : "FAILED");
+                o.int_("tc_id", ++total);
+                o.str("name", case_name);
+                o.str("status", ok ? "PASSED" : "FAILED");
+                o.str("group", group);
+                if (!ok && !expected.empty()) {
+                    o.str("expected", expected);
+                    o.str("actual", actual);
+                }
                 cases.add(o.str());
+            };
+            for (const auto& [case_name, ok] : tests) {
+                add_case(case_name, ok, "base", "", "");
+            }
+            const auto base_total = total;
+            const auto base_passed = passed;
+            for (const auto& test : variant_tests) {
+                add_case(test.name, test.passed, "variant_39", test.expected, test.actual);
             }
 
+            const auto group_summary = [](long long count, long long ok) {
+                JObj summary;
+                summary.int_("total_tests", count);
+                summary.int_("passed", ok);
+                summary.int_("failed", count - ok);
+                return summary.str();
+            };
+            JObj groups;
+            groups.raw("base", group_summary(base_total, base_passed));
+            groups.raw("variant_39", group_summary(total - base_total, passed - base_passed));
+
             JObj rep;
-            rep.str("status", passed == 20 ? "success" : "failed");
-            rep.int_("total_tests", 20);
+            rep.str("status", passed == total ? "success" : "failed");
+            rep.int_("total_tests", total);
             rep.int_("passed", passed);
-            rep.int_("failed", 20 - passed);
+            rep.int_("failed", total - passed);
             rep.raw("test_cases", cases.str());
+            rep.raw("groups", groups.str());
             res.set_content(rep.str(), "application/json");
         });
     }
