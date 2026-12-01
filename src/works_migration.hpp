@@ -90,7 +90,8 @@ inline void make_backup(sqlite3* source, const std::filesystem::path& database_p
     try {
         sqlite3* raw = nullptr;
         const int opened = sqlite3_open(partial.string().c_str(), &raw);
-        std::unique_ptr<sqlite3, decltype(&sqlite3_close)> destination(raw, &sqlite3_close);
+        const auto close_destination = [](sqlite3* connection) { sqlite3_close(connection); };
+        std::unique_ptr<sqlite3, decltype(close_destination)> destination(raw, close_destination);
         if (opened != SQLITE_OK) throw std::runtime_error("Cannot open SQLite backup destination");
 
         // The source is the same connection that holds the read snapshot.
