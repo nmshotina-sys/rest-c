@@ -115,6 +115,10 @@
 
   .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   label { display: block; font-size: 12px; color: #6b7280; margin-bottom: 5px; font-weight: 500; }
+  #transport-form { margin-bottom: 12px; }
+  #transport-form .row { margin: 10px 0 0; align-items: baseline; flex-wrap: wrap; }
+  #transport-form small { color: #6b7280; }
+  #transport-result { margin-bottom: 10px; }
 
   .status {
     display: inline-block; padding: 4px 10px; border-radius: 6px;
@@ -227,11 +231,11 @@
 
   <div class="section open">
     <header onclick="toggleSection(this)">
-      <span>Индивидуальное задание</span><span class="arrow">▶</span>
+      <span>Индивидуальное задание № 39</span><span class="arrow">▶</span>
     </header>
     <div class="items">
-      <button onclick="loadPreset('calc-ind')"><span class="method-tag post">POST</span>Расчёт по своему варианту</button>
-      <button onclick="loadPreset('works-hist-ind')"><span class="method-tag get">GET</span>История по своему варианту</button>
+      <button onclick="loadPreset('calc-ind')"><span class="method-tag post">POST</span>Расчёт стоимости перевозки</button>
+      <button onclick="loadPreset('works-hist-ind')"><span class="method-tag get">GET</span>История перевозок</button>
     </div>
   </div>
 
@@ -273,6 +277,35 @@
       <input id="url" placeholder="/api/v1.1/..." value="/health">
       <button onclick="send()">Отправить</button>
     </div>
+    <form id="transport-form" hidden>
+      <h3>Модель расчета стоимости транспортных услуг с учетом тарифной сетки</h3>
+      <div class="grid-2">
+        <div>
+          <label for="distance-km">Расстояние (км, 0–10 000)</label>
+          <input id="distance-km" name="distance_km" type="number" min="0" max="10000" step="any" value="15" required>
+        </div>
+        <div>
+          <label for="rate-rub-per-km">Тариф за километр (руб./км, 1–1 000)</label>
+          <input id="rate-rub-per-km" name="rate_rub_per_km" type="number" min="1" max="1000" step="any" value="50" required>
+        </div>
+        <div>
+          <label for="boarding-fee-rub">Посадочный тариф (руб., 0–5 000)</label>
+          <input id="boarding-fee-rub" name="boarding_fee_rub" type="number" min="0" max="5000" step="any" value="100" required>
+        </div>
+        <div>
+          <label for="tariff-type">Тип тарифа</label>
+          <select id="tariff-type" name="tariff_type" required>
+            <option value="city">Городской</option>
+            <option value="intercity" selected>Междугородный</option>
+            <option value="special">Специальный</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <button type="submit">Рассчитать</button>
+        <small>Для проверки ошибок измените JSON ниже и нажмите «Отправить».</small>
+      </div>
+    </form>
     <div class="grid-2">
       <div>
         <label>Тело запроса (JSON)</label>
@@ -295,6 +328,7 @@ Content-Type: application/json</textarea>
   <div class="card">
     <h3>Ответ сервера</h3>
     <div id="status-box" style="margin-bottom:10px;"></div>
+    <pre id="transport-result" aria-live="polite" hidden></pre>
     <div class="copy-wrap">
       <button class="copy-btn" onclick="copyField('response', this)">Копировать</button>
       <pre id="response">—</pre>
@@ -313,6 +347,10 @@ Content-Type: application/json</textarea>
 <script>
 const BASE = "http://localhost:8080";
 const API  = BASE + "/api/v1.1";
+const TRANSPORT_CALC_URL = API + "/works/calc-individual";
+const TRANSPORT_HISTORY_URL = API + "/works/history-individual";
+const transportForm = document.getElementById("transport-form");
+const transportResult = document.getElementById("transport-result");
 
 let token = localStorage.getItem("token") || "";
 
@@ -350,17 +388,10 @@ const PRESETS = {
   },
   "works-hist": { method: "GET", url: API + "/works/history?limit=10", body: "" },
   "calc-ind": {
-    method: "POST", url: API + "/works/calc-individual",
-    body: JSON.stringify({
-      marketing_spend: 10000.0,
-      attributed_revenue: 25000.0,
-      agency_fee: 1500.0,
-      production_cost: 500.0,
-      period_days: 30
-    }, null, 2)
+    method: "POST", url: TRANSPORT_CALC_URL
   },
   "works-hist-ind": {
-    method: "GET", url: API + "/works/history-individual?limit=10", body: ""
+    method: "GET", url: TRANSPORT_HISTORY_URL + "?limit=10", body: ""
   },
   "profile": { method: "GET",  url: API + "/auth/profile", body: "" },
   "refresh": { method: "POST", url: API + "/auth/refresh", body: "" },
@@ -378,14 +409,50 @@ const PRESETS = {
   "run-tests":   { method: "GET", url: API + "/admin/run-tests", body: "" }
 };
 
+function transportBody() {
+  const fields = transportForm.elements;
+  return JSON.stringify({
+    distance_km: fields.distance_km.valueAsNumber,
+    rate_rub_per_km: fields.rate_rub_per_km.valueAsNumber,
+    boarding_fee_rub: fields.boarding_fee_rub.valueAsNumber,
+    tariff_type: fields.tariff_type.value
+  }, null, 2);
+}
+
+function transportLines(result) {
+  const lines = [result?.total_text, result?.cost_per_km_text, result?.tariff_text];
+  return lines.every(line => typeof line === "string") ? lines.join("\n") : "";
+}
+
+function showTransportResult(method, url, data) {
+  const endpoint = url.split("?")[0];
+  let summary = "";
+  if (method === "POST" && endpoint === TRANSPORT_CALC_URL) {
+    summary = transportLines(data);
+  } else if (method === "GET" && endpoint === TRANSPORT_HISTORY_URL && Array.isArray(data)) {
+    const trips = [];
+    for (const entry of data) {
+      const lines = transportLines(entry.result);
+      if (lines) trips.push([entry.datetime, lines].join("\n"));
+    }
+    summary = trips.join("\n\n") || "В полученной истории нет расчётов перевозок.";
+  }
+  transportResult.textContent = summary;
+  transportResult.hidden = !summary;
+}
+
 function loadPreset(name) {
   const p = PRESETS[name];
   if (!p) return;
   document.getElementById("method").value = p.method;
   document.getElementById("url").value    = p.url;
-  document.getElementById("body").value   = p.body;
+  const isTransport = name === "calc-ind";
+  transportForm.hidden = !isTransport;
+  if (isTransport) transportForm.reset();
+  document.getElementById("body").value = isTransport ? transportBody() : p.body;
   document.getElementById("response").textContent = "—";
   document.getElementById("status-box").innerHTML = "";
+  transportResult.hidden = true;
 
   document.querySelectorAll("aside button").forEach(b => b.classList.remove("active"));
   const btn = [...document.querySelectorAll("aside button")]
@@ -460,6 +527,7 @@ async function send() {
   const respBox   = document.getElementById("response");
   statusBox.innerHTML = '<span class="status warn">…</span>';
   respBox.textContent = "Ожидание…";
+  transportResult.hidden = true;
 
   const t0 = performance.now();
   try {
@@ -474,7 +542,11 @@ async function send() {
       `<span class="status ${cls}">${res.status} ${res.statusText}</span> ` +
       `<span style="font-size:12px;color:#6b7280;">${ms} мс</span>`;
 
-    try { respBox.textContent = JSON.stringify(JSON.parse(text), null, 2); }
+    try {
+      const data = JSON.parse(text);
+      respBox.textContent = JSON.stringify(data, null, 2);
+      if (res.ok) showTransportResult(method, url, data);
+    }
     catch { respBox.textContent = text; }
 
     if (url.endsWith("/auth/login") && res.ok) {
@@ -555,6 +627,14 @@ function clearHistory() { document.getElementById("history").innerHTML = ""; }
 
 updateTokenUI();
 loadPreset("health");
+
+transportForm.addEventListener("submit", event => {
+  event.preventDefault();
+  document.getElementById("method").value = "POST";
+  document.getElementById("url").value = TRANSPORT_CALC_URL;
+  document.getElementById("body").value = transportBody();
+  send();
+});
 
 document.getElementById("url").addEventListener("keydown", e => {
   if (e.key === "Enter") send();
