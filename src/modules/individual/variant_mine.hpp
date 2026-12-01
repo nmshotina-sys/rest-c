@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <locale>
@@ -24,6 +25,7 @@ struct Input {
 struct Output {
     long double total_rub;
     long double cost_per_km_rub;
+    std::string tariff_label;
 };
 
 namespace Detail {
@@ -183,6 +185,24 @@ inline std::string check_range(const std::optional<long double>& field,
     return {};
 }
 
+inline std::string_view tariff_label(std::string_view type) {
+    if (type == "city") return u8"минимальный";
+    if (type == "intercity") return u8"базовый";
+    if (type == "special") return u8"специальный";
+    return {};
+}
+
+inline std::string display_money(std::string amount) {
+    // format_money always supplies a decimal point and two decimal digits.
+    while (amount.back() == '0') amount.pop_back();
+    if (amount.back() == '.') {
+        amount.pop_back();
+    } else {
+        amount[amount.find('.')] = ',';
+    }
+    return amount;
+}
+
 } // namespace Detail
 
 inline Input parse(const std::string& body) {
@@ -204,8 +224,7 @@ inline std::string validate(const Input& input) {
     if (auto error = Detail::check_range(input.boarding_fee_rub, "boarding_fee_rub", 0, 5000);
         !error.empty()) return error;
     if (!input.tariff_type) return "Missing field: tariff_type";
-    const auto& type = *input.tariff_type;
-    if (type != "city" && type != "intercity" && type != "special") {
+    if (Detail::tariff_label(*input.tariff_type).empty()) {
         return "tariff_type must be city, intercity or special";
     }
     return {};
@@ -214,20 +233,31 @@ inline std::string validate(const Input& input) {
 inline Output calculate(const Input& input) {
     // The route calls calculate only after validate succeeds.
     const auto rate = input.rate_rub_per_km.value();
-    return {input.boarding_fee_rub.value() + input.distance_km.value() * rate, rate};
+    const auto boarding_fee = input.boarding_fee_rub.value();
+    const auto calculated_cost = boarding_fee + input.distance_km.value() * rate;
+    // With validated inputs calculated_cost is always at least boarding_fee.
+    return {std::max(calculated_cost, boarding_fee), rate,
+            std::string(Detail::tariff_label(input.tariff_type.value()))};
 }
 
 inline std::string format_money(long double amount) {
+    const auto rounded = std::round(amount * 100) / 100;
     std::ostringstream text;
     text.imbue(std::locale::classic());
-    text << std::fixed << std::setprecision(2) << (amount == 0 ? 0.0L : amount);
+    text << std::fixed << std::setprecision(2) << (rounded == 0 ? 0.0L : rounded);
     return text.str();
 }
 
 inline std::string to_json(const Output& output) {
+    const auto total = format_money(output.total_rub);
+    const auto rate = format_money(output.cost_per_km_rub);
     JObj json;
-    json.raw("total_rub", format_money(output.total_rub));
-    json.raw("cost_per_km_rub", format_money(output.cost_per_km_rub));
+    json.raw("total_rub", total);
+    json.raw("cost_per_km_rub", rate);
+    json.str("tariff_label", output.tariff_label);
+    json.str("total_text", u8"Общая стоимость: " + Detail::display_money(total) + u8" руб.");
+    json.str("cost_per_km_text", u8"Стоимость км: " + Detail::display_money(rate) + u8" руб.");
+    json.str("tariff_text", u8"Тариф: " + output.tariff_label);
     return json.str();
 }
 
