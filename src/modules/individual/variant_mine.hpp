@@ -26,6 +26,7 @@ struct Output {
     long double total_rub;
     long double cost_per_km_rub;
     std::string tariff_label;
+    bool beautiful_distance;
 };
 
 namespace Detail {
@@ -237,7 +238,8 @@ inline Output calculate(const Input& input) {
     const auto calculated_cost = boarding_fee + input.distance_km.value() * rate;
     // With validated inputs calculated_cost is always at least boarding_fee.
     return {std::max(calculated_cost, boarding_fee), rate,
-            std::string(Detail::tariff_label(input.tariff_type.value()))};
+        std::string(Detail::tariff_label(input.tariff_type.value())),
+        std::fmod(input.distance_km.value(), 5.0L) == 0.0L};
 }
 
 inline std::string format_money(long double amount) {
@@ -258,6 +260,9 @@ inline std::string to_json(const Output& output) {
     json.str("total_text", u8"Общая стоимость: " + Detail::display_money(total) + u8" руб.");
     json.str("cost_per_km_text", u8"Стоимость км: " + Detail::display_money(rate) + u8" руб.");
     json.str("tariff_text", u8"Тариф: " + output.tariff_label);
+    if (output.beautiful_distance) {
+    json.str("distance_message", u8"У вас красивая дистанция");
+}
     return json.str();
 }
 
